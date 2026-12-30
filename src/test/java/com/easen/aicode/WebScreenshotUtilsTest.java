@@ -1,0 +1,21 @@
+package com.easen.aicode;
+
+import com.easen.aicode.utils.WebScreenshotUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.boot.test.context.SpringBootTest;
+
+@Slf4j
+@SpringBootTest
+@EnabledIfSystemProperty(named = "run.integration.tests", matches = "true")
+class WebScreenshotUtilsTest {
+
+    @Test
+    void saveWebPageScreenshot() {
+        String testUrl = "";
+        String webPageScreenshot = WebScreenshotUtils.saveWebPageScreenshot(testUrl);
+        Assertions.assertNotNull(webPageScreenshot);
+    }
+}

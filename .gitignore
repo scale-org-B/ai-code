@@ -1,0 +1,20 @@
+target/
+.vscode/
+*.iml
+*.code-workspace
+.idea/
+*.class
+*.jar
+*.log
+tmp/
+ai-code-frontend/node_modules/
+ai-code-frontend/dist/
+
+# Local secrets
+src/main/resources/application.yml
+.env
+
+# Local-only interview/deployment notes
+AI面试官拷打指南.md
+AI面试官拷打指南.pdf
+部署所需配置.md

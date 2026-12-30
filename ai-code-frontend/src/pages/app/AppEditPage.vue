@@ -1,0 +1,540 @@
+<template>
+  <div id="appEditPage">
+    <div class="page-header">
+      <h1>编辑应用信息</h1>
+    </div>
+
+    <div class="edit-container">
+      <a-card title="基本信息" :loading="loading">
+        <a-form
+          :model="formData"
+          :rules="rules"
+          layout="vertical"
+          @finish="handleSubmit"
+          ref="formRef"
+        >
+          <a-form-item label="应用名称" name="appName">
+            <a-input
+              v-model:value="formData.appName"
+              placeholder="请输入应用名称"
+              :maxlength="50"
+              show-count
+            />
+          </a-form-item>
+
+          <a-form-item
+            v-if="isAdmin"
+            label="应用封面"
+            name="cover"
+            extra="支持图片链接，建议尺寸：400x300"
+          >
+            <a-input v-model:value="formData.cover" placeholder="请输入封面图片链接" />
+            <div v-if="formData.cover" class="cover-preview">
+              <a-image
+                :src="formData.cover"
+                :width="200"
+                :height="150"
+                fallback="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+              />
+            </div>
+          </a-form-item>
+
+          <a-form-item v-if="isAdmin" label="优先级" name="priority" extra="设置为99表示精选应用">
+            <a-input-number
+              v-model:value="formData.priority"
+              :min="0"
+              :max="99"
+              style="width: 200px"
+            />
+          </a-form-item>
+
+          <a-form-item v-if="isAdmin || isOwner" label="公开状态" name="isPublic">
+            <a-switch
+              v-model:checked="formData.isPublic"
+              checked-children="公开"
+              un-checked-children="私有"
+            />
+            <div class="form-tip">公开的应用可以被其他用户查看和使用</div>
+          </a-form-item>
+
+          <a-form-item label="初始提示词" name="initPrompt">
+            <a-textarea
+              v-model:value="formData.initPrompt"
+              placeholder="请输入初始提示词"
+              :rows="4"
+              :maxlength="1000"
+              show-count
+              disabled
+            />
+            <div class="form-tip">初始提示词不可修改</div>
+          </a-form-item>
+
+          <a-form-item label="生成类型" name="codeGenType">
+            <a-input
+              :value="formatCodeGenType(formData.codeGenType)"
+              placeholder="生成类型"
+              disabled
+            />
+            <div class="form-tip">生成类型不可修改</div>
+          </a-form-item>
+
+          <a-form-item v-if="formData.deployKey" label="部署密钥" name="deployKey">
+            <a-input v-model:value="formData.deployKey" placeholder="部署密钥" disabled />
+            <div class="form-tip">部署密钥不可修改</div>
+          </a-form-item>
+
+          <a-form-item>
+            <a-space>
+              <a-button type="primary" html-type="submit" :loading="submitting">
+                保存修改
+              </a-button>
+              <a-button @click="resetForm">重置</a-button>
+              <a-button type="link" @click="goToChat">进入对话</a-button>
+
+              <a-button 
+                v-if="appInfo?.isTeam" 
+                type="link" 
+                @click="goToTeamManagement"
+              >
+                团队管理
+              </a-button>
+              <a-popconfirm
+                title="确定要将此应用转换为团队应用吗？"
+                description="转换后可以邀请其他用户加入团队，但此操作不可撤销。"
+                @confirm="convertToTeamApp"
+                ok-text="确定"
+                cancel-text="取消"
+              >
+                <a-button 
+                  v-if="!appInfo?.isTeam && isOwner" 
+                  type="primary" 
+                  size="small"
+                  :loading="converting"
+                >
+                  变为团队应用
+                </a-button>
+              </a-popconfirm>
+            </a-space>
+          </a-form-item>
+        </a-form>
+      </a-card>
+
+      <!-- 应用信息展示 -->
+      <a-card title="应用信息" style="margin-top: 24px">
+        <a-descriptions :column="2" bordered>
+          <a-descriptions-item label="应用ID">
+            {{ appInfo?.id }}
+          </a-descriptions-item>
+          <a-descriptions-item label="创建时间">
+            {{ formatTime(appInfo?.createTime) }}
+          </a-descriptions-item>
+          <a-descriptions-item label="更新时间">
+            {{ formatTime(appInfo?.updateTime) }}
+          </a-descriptions-item>
+          <a-descriptions-item label="部署时间">
+            {{ appInfo?.deployedTime ? formatTime(appInfo.deployedTime) : '未部署' }}
+          </a-descriptions-item>
+          <a-descriptions-item label="访问链接">
+            <a-button v-if="appInfo?.deployKey" type="link" @click="openPreview" size="small">
+              查看预览
+            </a-button>
+            <span v-else>未部署</span>
+          </a-descriptions-item>
+          <a-descriptions-item label="公开状态">
+            <a-tag :color="appInfo?.isPublic ? 'green' : 'orange'">
+              {{ appInfo?.isPublic ? '公开' : '私有' }}
+            </a-tag>
+          </a-descriptions-item>
+        </a-descriptions>
+      </a-card>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, onMounted, computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { message } from 'ant-design-vue'
+import { useLoginUserStore } from '../../stores/loginUser'
+import { getAppById, updateApp, updateMyApp } from '../../api/appController'
+import { createAppTeam } from '../../api/appUserController'
+import { formatCodeGenType } from '../../utils/codeGenTypes'
+import { formatTime } from '../../utils/time'
+import { getStaticPreviewUrl } from '../../config/env'
+import type { FormInstance } from 'ant-design-vue'
+
+const route = useRoute()
+const router = useRouter()
+const loginUserStore = useLoginUserStore()
+
+// 应用信息
+const appInfo = ref<API.AppVO>()
+const loading = ref(false)
+const submitting = ref(false)
+const converting = ref(false)
+const formRef = ref<FormInstance>()
+
+// 表单数据
+const formData = reactive({
+  appName: '',
+  cover: '',
+  priority: 0,
+  isPublic: false,
+  initPrompt: '',
+  codeGenType: '',
+  deployKey: '',
+})
+
+// 是否为管理员
+const isAdmin = computed(() => {
+  return loginUserStore.loginUser.userRole === 'admin'
+})
+
+// 是否为创建者
+const isOwner = computed(() => {
+  return appInfo.value?.userId === loginUserStore.loginUser.id
+})
+
+// 表单验证规则
+const rules = {
+  appName: [
+    { required: true, message: '请输入应用名称', trigger: 'blur' },
+    { min: 1, max: 50, message: '应用名称长度在1-50个字符', trigger: 'blur' },
+  ],
+  cover: [{ type: 'url', message: '请输入有效的URL', trigger: 'blur' }],
+  priority: [{ type: 'number', min: 0, max: 99, message: '优先级范围0-99', trigger: 'blur' }],
+}
+
+// 获取应用信息
+const fetchAppInfo = async () => {
+  const id = route.params.id as string
+  if (!id) {
+    message.error('应用ID不存在')
+    router.push('/')
+    return
+  }
+
+  loading.value = true
+  try {
+    const res = await getAppById({ appId: id  })
+    if (res.data.code === 0 && res.data.data) {
+      const current = res.data.data
+      appInfo.value = current
+
+      // 检查权限
+      if (!isAdmin.value && current.userId !== loginUserStore.loginUser.id) {
+        message.error('您没有权限编辑此应用')
+        router.push('/')
+        return
+      }
+
+      // 填充表单数据
+      formData.appName = current.appName || ''
+      formData.cover = current.cover || ''
+      formData.priority = current.priority || 0
+      formData.isPublic = Boolean(current.isPublic)
+      formData.initPrompt = current.initPrompt || ''
+      formData.codeGenType = current.codeGenType || ''
+      formData.deployKey = current.deployKey || ''
+    } else {
+      message.error('获取应用信息失败')
+      router.push('/')
+    }
+  } catch (error) {
+    console.error('获取应用信息失败：', error)
+    message.error('获取应用信息失败')
+    router.push('/')
+  } finally {
+    loading.value = false
+  }
+}
+
+// 提交表单
+const handleSubmit = async () => {
+  if (!appInfo.value?.id) return
+
+  submitting.value = true
+  try {
+    let res
+    if (isAdmin.value) {
+      // 管理员可以修改更多字段
+      res = await updateApp({
+        id: appInfo.value.id,
+        appName: formData.appName,
+        cover: formData.cover,
+        priority: formData.priority,
+        isPublic: formData.isPublic ? 1 : 0,
+      })
+    } else if (isOwner.value) {
+      // 应用创建者可以修改应用名称和公开状态
+      res = await updateMyApp({
+        id: appInfo.value.id,
+        appName: formData.appName,
+        isPublic: formData.isPublic ? 1 : 0,
+      })
+    } else {
+      // 普通用户只能修改应用名称
+      res = await updateMyApp({
+        id: appInfo.value.id,
+        appName: formData.appName,
+      })
+    }
+
+    if (res.data.code === 0) {
+      message.success('修改成功')
+      // 重新获取应用信息
+      await fetchAppInfo()
+    } else {
+      message.error('修改失败：' + res.data.message)
+    }
+  } catch (error) {
+    console.error('修改失败：', error)
+    message.error('修改失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+// 重置表单
+const resetForm = () => {
+  if (appInfo.value) {
+    formData.appName = appInfo.value.appName || ''
+    formData.cover = appInfo.value.cover || ''
+    formData.priority = appInfo.value.priority || 0
+    formData.isPublic = Boolean(appInfo.value.isPublic)
+  }
+  formRef.value?.clearValidate()
+}
+
+// 进入对话页面
+const goToChat = () => {
+  if (appInfo.value?.id) {
+    router.push(`/app/chat/${appInfo.value.id}`)
+  }
+}
+
+// 进入团队管理页面
+const goToTeamManagement = () => {
+  if (appInfo.value?.id) {
+    router.push(`/app/detail/${appInfo.value.id}`)
+  }
+}
+
+// 转换为团队应用
+const convertToTeamApp = async () => {
+  if (!appInfo.value?.id) return
+
+  converting.value = true
+  try {
+    const res = await createAppTeam({
+      appId: appInfo.value.id,
+      userId: loginUserStore.loginUser.id,
+    })
+    if (res.data.code === 0) {
+      message.success('应用已成功转换为团队应用')
+      await fetchAppInfo()
+    } else {
+      message.error('转换失败：' + (res.data.message || '未知错误'))
+    }
+  } catch (error) {
+    console.error('转换失败：', error)
+    message.error('转换失败，请重试')
+  } finally {
+    converting.value = false
+  }
+}
+
+// 打开预览
+const openPreview = () => {
+  if (appInfo.value?.codeGenType && appInfo.value?.id) {
+    const url = getStaticPreviewUrl(appInfo.value.codeGenType, String(appInfo.value.id))
+    window.open(url, '_blank')
+  }
+}
+
+// 页面加载时获取应用信息
+onMounted(() => {
+  fetchAppInfo()
+})
+</script>
+
+<style scoped>
+#appEditPage {
+  padding: 24px;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.edit-container {
+  border-radius: 8px;
+}
+
+.cover-preview {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #e8e8e8;
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.form-tip {
+  font-size: 12px;
+  color: #999;
+  margin-top: 4px;
+}
+
+:deep(.ant-card-head) {
+  background: #fafafa;
+}
+
+:deep(.ant-descriptions-item-label) {
+  background: #fafafa;
+  font-weight: 500;
+}
+
+/* Dark workbench unification */
+#appEditPage {
+  max-width: 1040px;
+  min-height: calc(100vh - 64px);
+  padding: 36px 24px 72px;
+  color: #f4f4f6;
+  font-feature-settings: "calt", "kern", "liga", "ss03";
+}
+
+.page-header {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 18px;
+  padding: 30px 26px;
+  border: 1px solid #242728;
+  border-radius: 16px;
+  background:
+    linear-gradient(120deg, rgba(255, 97, 97, 0.18), transparent 40%),
+    #0d0d0d;
+}
+
+.page-header::after {
+  position: absolute;
+  top: -54px;
+  right: 8%;
+  width: 260px;
+  height: 96px;
+  content: "";
+  transform: rotate(-9deg);
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 87, 87, 0.88), rgba(161, 19, 26, 0.18));
+}
+
+.page-header h1 {
+  position: relative;
+  z-index: 1;
+  color: #ffffff;
+  font-size: 32px;
+  letter-spacing: -0.6px;
+}
+
+.edit-container {
+  border: 1px solid #242728;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgba(13, 13, 13, 0.94);
+}
+
+.cover-preview {
+  border-color: #242728;
+  background: #101111;
+}
+
+.form-tip {
+  color: #9c9c9d;
+}
+
+:deep(.ant-card) {
+  background: transparent;
+  color: #cdcdcd;
+}
+
+:deep(.ant-card-head) {
+  border-bottom: 1px solid #242728;
+  background: #101111;
+}
+
+:deep(.ant-card-head-title),
+:deep(.ant-form-item-label > label) {
+  color: #ffffff;
+}
+
+:deep(.ant-input),
+:deep(.ant-input-number),
+:deep(.ant-input-number-input),
+:deep(.ant-input-affix-wrapper),
+:deep(.ant-select-selector),
+:deep(.ant-input[disabled]),
+:deep(textarea.ant-input[disabled]) {
+  border-color: #242728 !important;
+  background: #101111 !important;
+  color: #ffffff !important;
+}
+
+:deep(.ant-input:hover),
+:deep(.ant-input:focus),
+:deep(.ant-input-number:hover),
+:deep(.ant-input-affix-wrapper:hover),
+:deep(.ant-select-selector:hover) {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  box-shadow: none !important;
+}
+
+:deep(.ant-input::placeholder),
+:deep(textarea::placeholder) {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+:deep(.ant-btn-primary) {
+  background: #ffffff;
+  color: #000000;
+  border: 0;
+  box-shadow: none;
+}
+
+:deep(.ant-btn-default) {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: #101111;
+  color: #ffffff;
+}
+
+:deep(.ant-btn-link) {
+  color: #57c1ff;
+}
+
+:deep(.ant-switch) {
+  background: #242728;
+}
+
+:deep(.ant-switch-checked) {
+  background: #ffffff;
+}
+
+@media (max-width: 768px) {
+  #appEditPage {
+    padding: 20px 16px 48px;
+  }
+
+  .page-header h1 {
+    font-size: 26px;
+  }
+}
+</style>

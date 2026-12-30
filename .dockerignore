@@ -1,0 +1,14 @@
+.git
+.idea
+.vscode
+target
+tmp
+*.iml
+*.class
+*.jar
+*.log
+.env
+ai-code-frontend
+AI面试官拷打指南.md
+AI面试官拷打指南.pdf
+部署所需配置.md
